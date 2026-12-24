@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>A Bouquet That Never Wilts</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:#000;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  /* vertical 9:16 stage that always fits the screen */
+  #stage{position:relative;width:min(100vw,56.25vh);height:min(100vh,177.78vw);display:flex;flex-direction:column}
+  #gl{width:100%;height:66.667%;touch-action:none;cursor:grab;display:block}
+  #code{height:33.333%;overflow:hidden;padding:6px 10px;font:11px/15px ui-monospace,Menlo,Consolas,monospace;color:#d9a7bd;white-space:pre}
+  #code b{font-weight:400;color:#65505c}
+  #start,#mute{position:absolute;border:0;color:#fbe4ee;font:16px Georgia,serif;cursor:pointer}
+  #start{inset:0;background:#000;font-size:22px;font-style:italic}
+  #mute{top:10px;right:10px;background:#ffffff22;border-radius:20px;padding:7px 14px}
+  [hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl" aria-label="A bouquet built from particles. Drag to rotate, scroll or pinch to zoom, tap to replay."></canvas>
+  <div id="code" aria-hidden="true"></div>
+  <button id="mute" hidden>Mute</button>
+  <button id="start">Tap to start</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// A Bouquet That Never Wilts
+const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
+const C = h => new THREE.Color(h);
+const rnd = (a=1,b=0) => b + Math.random()*(a-b);
+const ss = (a,b,x) => { const t = Math.min(Math.max((x-a)/(b-a),0),1); return t*t*(3-2*t); };
+const phone = Math.min(screen.width, screen.height) < 600;
+const Q = phone ? .42 : .9;              // particle quality
+const LOOP = 15, TAU = Math.PI*2;
+
+/* ---------- butterfly flight path (also where petals are born) ---------- */
+function flight(t){
+  const a = t*1.7, h = -5.5 + 9.5*ss(1.5,4,t) - 3*ss(4,7,t);
+  const orbit = V(Math.cos(a)*6.2, h + Math.sin(t*3)*.4, Math.sin(a)*5 + 1);
+  return V(-13,7,6).lerp(orbit, ss(0,1.5,t));
+}
+
+/* ---------- particle storage ---------- */
+const P=[], Nrm=[], Col=[], Size=[], Kind=[], Birth=[], From=[];
+function add(p, n, c, size, kind, birth){
+  const f = flight(birth);
+  P.push(p.x,p.y,p.z); Nrm.push(n.x,n.y,n.z); Col.push(c.r,c.g,c.b);
+  Size.push(size/Math.sqrt(Q)); Kind.push(kind); Birth.push(birth);
+  From.push(f.x+rnd(.5,-.5), f.y+rnd(.5,-.5), f.z+rnd(.5,-.5));
+}
+// scatter sprites over a surface f(u,v); the normal gives the petals depth
+function surface(count, f, color, size, kind, birth){
+  for(let i=0;i<count*Q;i++){
+    const u = Math.random(), v = rnd(1,-1), p = f(u,v);
+    const du = f(Math.min(u+.02,1.02),v).sub(p), dv = f(u,v+.02).sub(p);
+    add(p, du.cross(dv).normalize(), color(u,v), size, kind, birth(p));
+  }
+}
+const bloom = p => 3 + .45*ss(-1,5.5,p.y) + rnd(.05);   // flowers grow bottom-up
+
+/* ---------- the dome of lilies and buds ---------- */
+// colours: heart, petal edge, center vein, speckle
+const KINDS = [
+  ['#c51c62','#fff1f6','#d93a7c','#5b0a2c'],   // pink-and-white star lily
+  ['#e0699a','#f8bfd3','#c94d80','#8d2450'],   // soft pink lily
+  ['#e9c78f','#fff3d6','#c9b36a','#8a4b22']    // cream lily
+];
+const flowers = [];
+for(let i=0;i<21;i++){
+  const y = 1 - (i+.5)/21*(1-Math.cos(1.22)), r = Math.sqrt(1-y*y), a = i*2.39996;
+  const dir = V(Math.cos(a)*r, y, Math.sin(a)*r);
+  const pos = dir.clone().multiplyScalar(rnd(4.85,4.35)).add(V(0,-1.1,0));
+  dir.add(V(rnd(.2,-.2), rnd(.15,-.15), rnd(.2,-.2))).normalize();   // each faces its own way
+  flowers.push({dir, pos, kind:i%3, size:rnd(1.12,.84)});
+}
+
+function lily(fl){
+  const [heart, edge, vein, dot] = KINDS[fl.kind];
+  const q = new THREE.Quaternion().setFromUnitVectors(V(0,1,0), fl.dir), spin = rnd(TAU);
+  const polar = (a,r,y,side=0) => V(Math.cos(a)*r - Math.sin(a)*side, y, Math.sin(a)*r + Math.cos(a)*side)
+    .multiplyScalar(fl.size).applyQuaternion(q).add(fl.pos);
+  for(let k=0;k<6;k++){
+    const a = spin + k*TAU/6 + rnd(.1,-.1), lift = k%2*.14, wide = k%2 ? .48 : .6;
+    const petal = (u,v) => polar(a, .12 + u*2 - Math.pow(Math.max(u-.72,0),2)*2.4,
+      .4 + lift + Math.sin(u*2.1)*.95 - ss(.68,1,u)*.6 + v*v*.2*Math.sin(u*3.14),   // tip bent back
+      v*wide*Math.pow(Math.max(Math.sin(Math.PI*Math.pow(Math.min(u,1),.75)),0),.8));
+    surface(380, petal, (u,v) =>
+      C(heart).lerp(C(edge), ss(.12,.72,u + Math.abs(v)*.25)).multiplyScalar(.74 + .26*ss(0,.5,u)),
+      .16, 1, bloom);
+    for(let i=0;i<40*Q;i++){                                   // center vein
+      const u = rnd(.86,.05), p = petal(u, rnd(.03,-.03)).addScaledVector(fl.dir,.09);
+      add(p, fl.dir, C(vein), .06, 0, bloom(p));
+    }
+    for(let i=0;i<22*Q;i++){                                   // speckles
+      const p = petal(rnd(.55,.15), rnd(.65,-.65)).addScaledVector(fl.dir,.1);
+      add(p, fl.dir, C(dot), .07, 0, bloom(p));
+    }
+    const b = a + .5, reach = rnd(1.1,.85);                    // one long stamen per petal
+    for(let i=0;i<34*Q;i++){
+      const tip = i%3===0, m = tip ? 1 : Math.random();
+      const p = polar(b, m*m*reach + (tip?rnd(.1,-.1):0), .5 + m*1.6 + (tip?rnd(.05,-.05):0));
+      add(p, fl.dir, C(tip?'#ff8a1f':'#d8e8b0'), tip?.12:.055, 0, bloom(p));
+    }
+  }
+}
+flowers.forEach(lily);
+
+/* closed buds tucked around the edge */
+for(let k=0;k<9;k++){
+  const a = k*TAU/9 + .2, dir = V(Math.cos(a)*.85, .55, Math.sin(a)*.85).normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(V(0,1,0), dir);
+  const base = dir.clone().multiplyScalar(5.3).add(V(0,-1.1,0)), tone = C(KINDS[k%3][1]);
+  surface(260, (u,v) => {
+    const r = .38*Math.sin(Math.PI*Math.pow(Math.min(u,1),.8))*(1 + .12*Math.cos(v*9.42));
+    return V(Math.cos(v*3.1416)*r, u*1.7, Math.sin(v*3.1416)*r).applyQuaternion(q).add(base);
+  }, u => C('#6f9a5c').lerp(tone, ss(0,.55,u)), .13, 1, bloom);
+}
+
+/* leaves around the rim */
+for(let k=0;k<15;k++){
+  const a = k*TAU/15 + rnd(.2);
+  surface(420, (u,v) => {
+    const r = 3.6 + u*2.1, w = v*.65*Math.sin(Math.PI*Math.min(u,1));
+    return V(Math.cos(a)*r - Math.sin(a)*w, .1 + u*1.1 - u*u*.8 + Math.abs(w)*.4, Math.sin(a)*r + Math.cos(a)*w);
+  }, (u,v) => C(Math.abs(v)<.1 ? '#8fbf78' : '#2f6b45').multiplyScalar(.7+u*.4), .12, 0, bloom);
+}
+
+/* ---------- paper cone with folds ---------- */
+const coneR = y => .35 + (y+8.6)/9.4*4.7;
+surface(30000, (u,v) => {
+  const a = v*Math.PI, y = -8.6 + u*(9.4 + Math.sin(a*5)*.7 + Math.sin(a*11)*.2);
+  const r = coneR(y)*(1 + .065*Math.abs(Math.sin(a*9))*u);
+  return V(Math.sin(a)*r, y, Math.cos(a)*r);
+}, (u,v) => C('#f4c6d3').multiplyScalar(u>.975 ? 1.15 : .68 + .26*u + .1*Math.sin(v*28)),
+  .17, 0, p => 1.7 + .6*ss(-8.6,1,p.y) + rnd(.2));
+
+/* ---------- white ribbon and bow ---------- */
+const ty = -5, front = coneR(ty)*1.09;
+const white = (u,v) => C('#ffffff').multiplyScalar(.8 + .2*Math.abs(v));
+const tied = () => 1.5 + rnd(.5);
+surface(2600, (u,v) => {
+  const a = u*TAU, y = ty + v*.28, r = coneR(y)*1.09;
+  return V(Math.sin(a)*r, y, Math.cos(a)*r);
+}, white, .12, 0, tied);
+for(const s of [-1,1]){
+  surface(1300, (u,v) => {                     // bow loop
+    const a = u*TAU, open = Math.sin(a/2);
+    return V(s*open*2, ty + Math.sin(a)*.65 + v*.3*(.35+open), front + .2 + open*.6);
+  }, white, .11, 0, tied);
+  surface(900, (u,v) => V(s*(.15+u*1.3) + v*.28, ty - u*2.7, front + .25 - u*.8 + Math.sin(u*5)*.15),
+    white, .11, 0, tied);                      // tails
+}
+
+/* ---------- scene and materials ---------- */
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({canvas});
+renderer.setClearColor(0x000000);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40,1,.1,200);
+const bouquet = new THREE.Group(); scene.add(bouquet);
+
+// sprite atlas drawn in code: left = petal dot, right = the word "lily"
+function texture(w, h, draw){
+  const c = document.createElement('canvas'); c.width=w; c.height=h;
+  draw(c.getContext('2d'));
+  return new THREE.CanvasTexture(c);
+}
+const atlas = texture(256,128, g => {
+  g.fillStyle='#d8d8d8'; g.beginPath(); g.arc(64,64,62,0,TAU); g.fill();
+  g.fillStyle='#b0b0b0'; g.beginPath(); g.ellipse(192,64,63,42,0,0,TAU); g.fill();
+  g.fillStyle='#fff'; g.font='bold 58px Georgia,serif'; g.textAlign='center'; g.textBaseline='middle';
+  g.fillText('lily',192,60);
+});
+
+const geo = new THREE.BufferGeometry();
+const attr = (name,data,size) => geo.setAttribute(name, new THREE.Float32BufferAttribute(data,size));
+attr('position',P,3); attr('aN',Nrm,3); attr('aCol',Col,3); attr('aFrom',From,3);
+attr('aSize',Size,1); attr('aKind',Kind,1); attr('aBirth',Birth,1);
+const uni = {t:{value:0}, scale:{value:1}, map:{value:atlas}};
+const petals = new THREE.Points(geo, new THREE.ShaderMaterial({
+  uniforms:uni,
+  vertexShader:`
+    attribute vec3 aN, aCol, aFrom; attribute float aSize, aKind, aBirth;
+    uniform float t, scale; varying vec3 vCol; varying float vKind;
+    void main(){
+      float p = smoothstep(0., .5, t - aBirth);
+      vec3 pos = mix(aFrom, position, p);
+      pos.y += sin(p*3.14159)*.6;
+      vec4 mv = modelViewMatrix * vec4(pos,1.);
+      float light = abs(dot(normalize(normalMatrix*aN), normalize(vec3(-.4,.6,.7))));
+      vCol = aCol*(.55 + .6*light) + (1.-p)*vec3(.2,.5,1.);   // blue while still dust
+      vKind = aKind;
+      float alive = step(aBirth, t) * (1. - smoothstep(14.6, 15., t));
+      gl_PointSize = aSize * scale / -mv.z * alive * mix(.4, 1., p);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader:`
+    uniform sampler2D map; varying vec3 vCol; varying float vKind;
+    void main(){
+      vec4 s = texture2D(map, vec2((gl_PointCoord.x + vKind)*.5, 1.-gl_PointCoord.y));
+      if(s.a < .5) discard;
+      gl_FragColor = vec4(vCol*s.r*(vKind > .5 ? 1. : 1.2), 1.);
+    }`
+}));
+petals.frustumCulled = false;
+bouquet.add(petals);
+
+/* ---------- glowing blue butterfly and its dust ---------- */
+const glow = texture(64,64, g => {
+  const r = g.createRadialGradient(32,32,0,32,32,32);
+  r.addColorStop(0,'#fff'); r.addColorStop(.3,'#ffffffaa'); r.addColorStop(1,'#fff0');
+  g.fillStyle=r; g.fillRect(0,0,64,64);
+});
+const glowPoints = (positions, size, color) => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions,3));
+  const m = new THREE.Points(g, new THREE.PointsMaterial({map:glow, size, color, transparent:true,
+    blending:THREE.AdditiveBlending, depthWrite:false}));
+  m.frustumCulled = false;
+  return m;
+};
+const fly = new THREE.Group(); scene.add(fly);
+const wings = [-1,1].map(s => {
+  const pts = [];
+  for(let i=0;i<450;i++){
+    const a = rnd(2.6,-1.6), edge = i%3 ? Math.sqrt(Math.random()) : 1;
+    const r = edge*(a>.1 ? 1.25 : .8)*(.35 + Math.abs(Math.sin(a*1.6+.3)));
+    pts.push(s*Math.abs(Math.cos(a))*r, Math.sin(a)*r, 0);
+  }
+  const w = glowPoints(pts, .16, 0x2f9bff); fly.add(w); return w;
+});
+fly.add(glowPoints([0,0,0], 2.4, 0x1550aa));
+const DUST = phone ? 180 : 400;
+const dust = glowPoints(new Array(DUST*3).fill(0), .17, 0x55aaff); scene.add(dust);
+const jitter = Array.from({length:DUST}, () => V(rnd(1,-1), rnd(1,-1), rnd(1,-1)));
+
+/* ---------- controls: drag, pinch, scroll, tap ---------- */
+let t = 0, start = null, turn = 0, tilt = 0, zoom = 1, moved = 0, span = 0;
+const fingers = new Map();
+const setZoom = z => zoom = Math.min(Math.max(z,.35),2);
+canvas.onpointerdown = e => {
+  canvas.setPointerCapture(e.pointerId);
+  if(!fingers.size) moved = 0; else moved = 99;
+  fingers.set(e.pointerId, [e.clientX,e.clientY]); span = 0;
+};
+canvas.onpointermove = e => {
+  const old = fingers.get(e.pointerId); if(!old) return;
+  const dx = e.clientX-old[0], dy = e.clientY-old[1];
+  fingers.set(e.pointerId, [e.clientX,e.clientY]);
+  moved += Math.abs(dx)+Math.abs(dy);
+  if(fingers.size===1){ turn += dx*.01; tilt = Math.min(Math.max(tilt+dy*.005,-.5),.8); }
+  else {
+    const [a,b] = [...fingers.values()], d = Math.hypot(a[0]-b[0], a[1]-b[1]);
+    if(span) setZoom(zoom*span/d);
+    span = d;
+  }
+};
+canvas.onpointerup = e => { fingers.delete(e.pointerId); span = 0; if(!fingers.size && moved<8){ replay(); turn = tilt = 0; zoom = 1; } };
+canvas.onpointercancel = e => { fingers.delete(e.pointerId); span = 0; };
+canvas.addEventListener('wheel', e => { e.preventDefault(); setZoom(zoom*Math.exp(e.deltaY*.001)); }, {passive:false});
+
+/* ---------- one clock, with music following it ---------- */
+const music = new Audio('music.mp3'), muteButton = document.getElementById('mute');
+const startButton = document.getElementById('start');
+music.preload = 'auto';
+let hasMusic = true;
+const silent = () => { hasMusic = false; muteButton.hidden = true; };
+music.onerror = silent;                        // no file: carry on silently
+if(music.error) silent();
+const play = () => music.play().catch(() => {});
+function replay(){
+  start = performance.now();
+  if(hasMusic){ music.currentTime = 0; play(); }
+}
+startButton.onclick = () => { startButton.hidden = true; muteButton.hidden = !hasMusic; replay(); };
+muteButton.onclick = () => { music.muted = !music.muted; muteButton.textContent = music.muted ? 'Unmute' : 'Mute'; };
+document.addEventListener('visibilitychange', () => { if(document.hidden) music.pause(); });
+function syncMusic(){
+  if(!hasMusic || start===null || music.seeking || t >= music.duration) return;
+  // restarts on each loop, and corrects any drift
+  if(music.paused || Math.abs(music.currentTime - t) > .3){ music.currentTime = t; play(); }
+}
+
+/* ---------- typing code panel: this very script ---------- */
+const lines = document.currentScript.textContent.trim().split('\n');
+const panel = document.getElementById('code');
+let row = 0, col = 0, typed = 0, shown = [];
+const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+function type(dt){
+  typed += dt*70;
+  if(typed<1) return;
+  col += Math.floor(typed); typed %= 1;
+  if(col > lines[row].length){ shown.push(row); row = (row+1)%lines.length; col = 0; }
+  const fit = Math.max(1, Math.floor((panel.clientHeight-12)/15));
+  shown = shown.slice(-fit);
+  const line = (i,text) => '<b>'+String(i+1).padStart(3)+'  </b>'+esc(text);
+  panel.innerHTML = [...shown.map(i => line(i,lines[i])), line(row, lines[row].slice(0,col)+'▌')].slice(-fit).join('\n');
+}
+
+/* ---------- resize and animate ---------- */
+function resize(){
+  const w = canvas.clientWidth, h = canvas.clientHeight, dpr = Math.min(devicePixelRatio||1, 2);
+  renderer.setPixelRatio(dpr); renderer.setSize(w,h,false);
+  camera.aspect = w/h; camera.updateProjectionMatrix();
+  uni.scale.value = h*dpr/(2*Math.tan(20*Math.PI/180));
+}
+addEventListener('resize', resize); resize();
+
+const star = flowers.filter(f => f.kind===0).sort((a,b) => b.dir.z-a.dir.z)[0];   // close-up lily
+let last = performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt = Math.min((now-last)/1000, .25); last = now;
+  t = start===null ? 0 : (Math.max(now-start,0)/1000) % LOOP;   // real time, any frame rate
+  uni.t.value = t; syncMusic();
+  if(start!==null) type(dt);
+
+  bouquet.rotation.set(tilt, turn + TAU*ss(4,7,t), 0);
+  bouquet.updateMatrixWorld();
+
+  const close = ss(7,8,t)*(1-ss(12.5,15,t));            // zoom in, hold, pull back
+  const look = V(0,-1.7,0).lerp(bouquet.localToWorld(star.pos.clone()), close);
+  const dist = (23 - 17*close)*zoom;
+  const drift = Math.sin((t-8)*1.1)*.45*close;                // gentle movement while held
+  camera.position.set(look.x + drift, look.y + 2.5*(1-close), look.z + dist);
+  camera.lookAt(look);
+
+  const here = flight(t);
+  fly.position.copy(here);
+  fly.lookAt(camera.position);
+  wings.forEach((w,i) => w.rotation.y = (i?-1:1)*(.2 + Math.abs(Math.sin(now*.011))*1.1));
+  fly.scale.setScalar(.75);
+  const d = dust.geometry.attributes.position;
+  for(let i=0;i<DUST;i++){
+    const age = i/DUST*1.3, p = flight(Math.max(t-age,0)).addScaledVector(jitter[i], age*.6);
+    d.setXYZ(i, p.x, p.y - age*age*.6, p.z);
+  }
+  d.needsUpdate = true;
+  renderer.render(scene,camera);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
